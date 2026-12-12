@@ -24,7 +24,7 @@ A lightweight **Android Zygisk module** for **Magisk**, **KernelSU**, **KernelSU
 - Screen refresh rate set to at least 60Hz (on stock ROMs like HyperOS or ColorOS, ensure the built-in game booster is not throttling the app)
 
 ## Installation
-1. Go to the [**Releases**](https://github.com/17for26/PetitPlanetFPSUnlocker/releases/latest) page and download **`PetitPlanetFPSUnlocker.zip`**.
+1. Go to the [**Releases**](https://github.com/17for26/Petit-Planet-Mobile-FPS-Unlocker/releases/latest) page and download **`PetitPlanetFPSUnlocker.zip`**.
 2. Open **KernelSU**, **KernelSU-Next**, **APatch**, or **Magisk**, then flash the downloaded `.zip` file.
 3. Reboot your device and launch *Petit Planet*.
 
