@@ -2,6 +2,10 @@ name: Build Zygisk Module
 
 on:
   push:
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - '*.png'
   workflow_dispatch:
     inputs:
       enable_log:
@@ -22,17 +26,18 @@ jobs:
       MOD_VERSION: v1.0
       MOD_VERCODE: 10
       MOD_AUTHOR: 17 for 26.
+      # Opsional: isi versi APK Petit Planet yang cocok dengan TARGET_OFFSET (mis. "1.2.3")
+      GAME_VERSION: ""
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Prepare Zygisk Header
+      - name: Verify Zygisk Header
         run: |
           if [ ! -f include/zygisk.hpp ]; then
-            mkdir -p include
-            curl -fSL https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp -o include/zygisk.hpp
-            sed -i 's/ZYGISK_API_VERSION 5/ZYGISK_API_VERSION 4/' include/zygisk.hpp
+            echo "::error::include/zygisk.hpp belum ada di repo. Commit dulu header Zygisk API v4 ke folder include/."
+            exit 1
           fi
           grep -q '#define ZYGISK_API_VERSION 4' include/zygisk.hpp
 
@@ -48,7 +53,7 @@ jobs:
             -DENABLE_LOG=${{ inputs.enable_log && 'ON' || 'OFF' }}
           cmake --build build -j"$(nproc)"
 
-      - name: Package Module ZIP
+      - name: Package Module Directory
         run: |
           mkdir -p out/zygisk out/META-INF/com/google/android
           cp build/arm64-v8a.so out/zygisk/arm64-v8a.so
@@ -57,13 +62,18 @@ jobs:
             -o out/META-INF/com/google/android/update-binary
           echo "#MAGISK" > out/META-INF/com/google/android/updater-script
 
+          DESC_SUFFIX=""
+          if [ -n "$GAME_VERSION" ]; then
+            DESC_SUFFIX=" (game $GAME_VERSION)"
+          fi
+
           cat << EOF > out/module.prop
           id=$MOD_ID
           name=$MOD_NAME
           version=$MOD_VERSION
           versionCode=$MOD_VERCODE
           author=$MOD_AUTHOR
-          description=Unlocks 60 FPS in Petit Planet by patching the target frame rate variable in libunity.so.
+          description=Unlocks 60 FPS in Petit Planet$DESC_SUFFIX by patching the target frame rate variable in libunity.so.
           EOF
 
           if [ -f banner.png ]; then
@@ -75,7 +85,7 @@ jobs:
           #!/system/bin/sh
           ui_print "********************************************"
           ui_print "      $MOD_NAME"
-          ui_print "      Version : $MOD_VERSION"
+          ui_print "      Version : $MOD_VERSION$DESC_SUFFIX"
           ui_print "      Author  : $MOD_AUTHOR"
           ui_print "********************************************"
           ui_print " "
@@ -86,15 +96,16 @@ jobs:
           if [ "\$ARCH" != "arm64" ]; then
             abort "! Unsupported architecture: \$ARCH (arm64-v8a required)"
           fi
+          if [ "\$API" -lt 26 ]; then
+            abort "! Unsupported Android API: \$API (Android 8.0 / API 26+ required)"
+          fi
           ui_print "- Installing Zygisk arm64-v8a library..."
           ui_print "- Done! Reboot your device to apply."
           ui_print "********************************************"
           EOF
 
-          (cd out && zip -r9 ../PetitPlanetFPSUnlocker.zip .)
-
       - name: Upload Module Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PetitPlanetFPSUnlocker${{ inputs.enable_log && '-debug' || '' }}
-          path: PetitPlanetFPSUnlocker.zip
+          path: out/
