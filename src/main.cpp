@@ -23,6 +23,10 @@ constexpr std::string_view TARGET_PKG = "com.HoYoverse.Planet";
 constexpr std::string_view TARGET_LIB = "libunity.so";
 constexpr uintptr_t TARGET_OFFSET = 0x19a2fd0;
 
+// Kosong = pengecekan dilewati. Isi hex build-id dari log debug atau `readelf -n libunity.so`
+// agar modul otomatis berhenti aman saat APK berubah versi.
+constexpr std::string_view EXPECTED_BUILD_ID = "";
+
 constexpr int32_t DEFAULT_LOCKED_FPS = 30;
 constexpr int32_t TARGET_FPS = 60;
 
@@ -97,6 +101,7 @@ bool soname_matches(
     const Elf64_Phdr* dyn_phdr,
     std::string_view target_soname
 ) {
+    if (dyn_phdr->p_vaddr > UINTPTR_MAX - bias) return false;
     const uintptr_t dyn_addr = bias + dyn_phdr->p_vaddr;
     const auto* dyn = reinterpret_cast<const Elf64_Dyn*>(dyn_addr);
     uintptr_t strtab_addr = 0;
@@ -110,6 +115,8 @@ bool soname_matches(
         const Elf64_Dyn& d = dyn[idx];
         if (d.d_tag == DT_NULL) break;
 
+        // Android dynamic linker dapat merelokasi DT_STRTAB langsung menjadi alamat
+        // absolut di memori; heuristik ini mencegah penambahan bias dua kali.
         const uintptr_t ptr = (d.d_un.d_ptr >= bias) ? d.d_un.d_ptr : (bias + d.d_un.d_ptr);
         if (d.d_tag == DT_STRTAB) {
             strtab_addr = ptr;
@@ -120,10 +127,14 @@ bool soname_matches(
     }
 
     if (!strtab_addr || !has_soname) return false;
-    if (!is_mapped_readable(maps, strtab_addr + soname_off, target_soname.size() + 1)) return false;
+    if (soname_off > UINTPTR_MAX - strtab_addr) return false;
 
-    const auto* soname = reinterpret_cast<const char*>(strtab_addr + soname_off);
-    return strncmp(soname, target_soname.data(), target_soname.size() + 1) == 0;
+    const uintptr_t soname_addr = strtab_addr + soname_off;
+    if (!is_mapped_readable(maps, soname_addr, target_soname.size() + 1)) return false;
+
+    const auto* soname = reinterpret_cast<const char*>(soname_addr);
+    return std::string_view(soname, target_soname.size()) == target_soname &&
+           soname[target_soname.size()] == '\0';
 }
 
 std::optional<ElfImage> find_elf_image(const std::vector<MapEntry>& maps, std::string_view target_soname) {
@@ -170,6 +181,117 @@ std::optional<ElfImage> find_elf_image(const std::vector<MapEntry>& maps, std::s
     return std::nullopt;
 }
 
+std::optional<std::vector<uint8_t>> read_gnu_build_id(
+    const std::vector<MapEntry>& maps,
+    const ElfImage& elf
+) {
+    const auto align4 = [](uint32_t n) -> size_t {
+        return (static_cast<size_t>(n) + 3u) & ~size_t{3u};
+    };
+
+    for (int i = 0; i < elf.ehdr->e_phnum; ++i) {
+        const auto& ph = elf.phdrs[i];
+        if (ph.p_type != PT_NOTE || ph.p_filesz < sizeof(Elf64_Nhdr)) continue;
+        if (ph.p_vaddr > UINTPTR_MAX - elf.bias) continue;
+
+        const uintptr_t note_start = elf.bias + ph.p_vaddr;
+        const size_t note_size = static_cast<size_t>(ph.p_filesz);
+        if (!is_mapped_readable(maps, note_start, note_size)) continue;
+
+        size_t off = 0;
+        while (note_size - off >= sizeof(Elf64_Nhdr)) {
+            Elf64_Nhdr nhdr{};
+            memcpy(&nhdr, reinterpret_cast<const void*>(note_start + off), sizeof(nhdr));
+            off += sizeof(Elf64_Nhdr);
+
+            const size_t name_padded = align4(nhdr.n_namesz);
+            const size_t desc_padded = align4(nhdr.n_descsz);
+            if (name_padded > note_size - off || desc_padded > note_size - off - name_padded) {
+                break;
+            }
+
+            const auto* name = reinterpret_cast<const char*>(note_start + off);
+            const auto* desc = reinterpret_cast<const uint8_t*>(note_start + off + name_padded);
+
+            if (nhdr.n_type == NT_GNU_BUILD_ID &&
+                nhdr.n_namesz == 4 &&
+                nhdr.n_descsz > 0 &&
+                memcmp(name, "GNU\0", 4) == 0) {
+                return std::vector<uint8_t>(desc, desc + nhdr.n_descsz);
+            }
+
+            off += name_padded + desc_padded;
+        }
+    }
+    return std::nullopt;
+}
+
+#ifdef ENABLE_LOG
+void log_build_id(const char* prefix, const std::vector<uint8_t>& id) {
+    char hex[129]{};
+    const size_t n = (id.size() < 64) ? id.size() : 64;
+    for (size_t i = 0; i < n; ++i) {
+        snprintf(hex + i * 2, 3, "%02x", id[i]);
+    }
+    LOGD("%s: %s%s", prefix, hex, (id.size() > 64) ? "..." : "");
+}
+#endif
+
+bool matches_build_id(
+    const std::vector<MapEntry>& maps,
+    const ElfImage& elf,
+    std::string_view expected_hex
+) {
+#ifndef ENABLE_LOG
+    if (expected_hex.empty()) return true;
+#endif
+
+    const auto build_id = read_gnu_build_id(maps, elf);
+#ifdef ENABLE_LOG
+    if (build_id) {
+        log_build_id("libunity.so build-id", *build_id);
+    } else {
+        LOGD("libunity.so build-id: <not found>");
+    }
+#endif
+
+    if (expected_hex.empty()) return true;
+    if (!build_id) return false;
+
+    if ((expected_hex.size() % 2) != 0) {
+        LOGD("invalid EXPECTED_BUILD_ID hex length");
+        return false;
+    }
+
+    const size_t expected_len = expected_hex.size() / 2;
+    if (build_id->size() != expected_len) {
+        LOGD("build-id length mismatch");
+        return false;
+    }
+
+    auto hex_val = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+
+    for (size_t i = 0; i < expected_len; ++i) {
+        const int hi = hex_val(expected_hex[i * 2]);
+        const int lo = hex_val(expected_hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) {
+            LOGD("invalid EXPECTED_BUILD_ID hex character");
+            return false;
+        }
+        const uint8_t byte = static_cast<uint8_t>((hi << 4) | lo);
+        if ((*build_id)[i] != byte) {
+            LOGD("build-id mismatch");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool is_writable_elf_target(const ElfImage& elf, uintptr_t target_addr, size_t len) {
     if ((target_addr & (alignof(int32_t) - 1)) != 0) return false;
 
@@ -202,6 +324,10 @@ ResolveResult resolve_target_ptr() {
 
     const auto elf = find_elf_image(maps, TARGET_LIB);
     if (!elf) return {ResolveStatus::NotReady, nullptr};
+
+    if (!matches_build_id(maps, *elf, EXPECTED_BUILD_ID)) {
+        return {ResolveStatus::InvalidOffset, nullptr};
+    }
 
     const uintptr_t target_addr = elf->bias + TARGET_OFFSET;
     if (!is_writable_elf_target(*elf, target_addr, sizeof(int32_t))) {
