@@ -15,7 +15,7 @@ A lightweight **Android Zygisk module** for **Magisk**, **KernelSU**, **KernelSU
 - **Direct Memory Patch:** Modifies the target frame rate variable directly in the writable data segment of `libunity.so` without altering `.text` executable code or using inline hooks.
 - **Build-ID Safety Check:** Verifies the `libunity.so` GNU Build-ID before patching to prevent writing to the wrong offset after an APK update.
 - **Zero-Log Release:** Release builds compile with logging stripped out and perform no background storage I/O.
-- **Chipset Agnostic:** Works on both Snapdragon and MediaTek devices running `arm64-v8a`, provided the installed game matches the supported version above.
+- **Chipset Agnostic:** Should works on both Snapdragon and MediaTek devices running `arm64-v8a`, provided the installed game matches the supported version above.
 
 ## Requirements
 - Rooted Android device running **Android 8.0+ (API 26+)** with **`arm64-v8a`** architecture
