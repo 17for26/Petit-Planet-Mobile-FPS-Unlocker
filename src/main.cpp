@@ -25,7 +25,7 @@ constexpr uintptr_t TARGET_OFFSET = 0x19a2fd0;
 
 // Kosong = pengecekan dilewati. Isi hex build-id dari log debug atau `readelf -n libunity.so`
 // agar modul otomatis berhenti aman saat APK berubah versi.
-constexpr std::string_view EXPECTED_BUILD_ID = "";
+constexpr std::string_view EXPECTED_BUILD_ID = "f377f1d57f0cf6c574252c38f4c12cc39b6b1800";
 
 constexpr int32_t DEFAULT_LOCKED_FPS = 30;
 constexpr int32_t TARGET_FPS = 60;
