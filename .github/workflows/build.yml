@@ -23,11 +23,11 @@ jobs:
     env:
       MOD_ID: petit_planet_fps_unlocker
       MOD_NAME: Petit Planet 60 FPS Unlocker
-      MOD_VERSION: v1.0
-      MOD_VERCODE: 10
+      MOD_VERSION: v1.1
+      MOD_VERCODE: 11
       MOD_AUTHOR: 17 for 26.
       # Opsional: isi versi APK Petit Planet yang cocok dengan TARGET_OFFSET (mis. "1.2.3")
-      GAME_VERSION: ""
+      GAME_VERSION: "1.0.0"
 
     steps:
       - name: Checkout repo
